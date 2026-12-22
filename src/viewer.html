@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<title>BridgeOne</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.5 system-ui, "Segoe UI", sans-serif; }
+  body { margin: 0; padding: 4px 0; background: transparent; }
+  figure { margin: 0; }
+  img { display: block; max-width: 100%; max-height: 640px; border-radius: 12px; }
+  figcaption, #status { margin-top: 8px; opacity: .75; }
+  #status { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+  .dot { width: 14px; height: 14px; border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(1turn) } }
+  @media (prefers-reduced-motion: reduce) { .dot { animation-duration: 6s } }
+  [hidden] { display: none !important; }
+</style>
+<div id="status" role="status"><span class="dot"></span><span id="text">ChatGPT erstellt das Bild …</span></div>
+<figure hidden><img alt=""><figcaption></figcaption></figure>
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const waiting = new Map();
+  let nextId = 1, canCall = false, title = "Bild", polling = false;
+  const post = m => parent.postMessage({ jsonrpc: "2.0", ...m }, "*");
+  const request = (method, params) => new Promise((ok, no) => {
+    const id = nextId++; waiting.set(id, { ok, no }); post({ id, method, params });
+  });
+  const say = (text, busy) => { $("#text").textContent = text; $(".dot").hidden = !busy; $("#status").hidden = false; };
+
+  function show(result) {
+    const info = result._meta?.bridgeone || {}, blocks = result.content || [];
+    if (info.title) title = info.title;
+    const image = blocks.find(b => b.type === "image" && /^image\/(png|jpeg|webp|gif)$/.test(b.mimeType));
+    if (image) {
+      $("img").src = `data:${image.mimeType};base64,${image.data}`;
+      $("img").alt = title;
+      $("figcaption").textContent = title;
+      $("figure").hidden = false; $("#status").hidden = true;
+      return;
+    }
+    const text = blocks.filter(b => b.type === "text").map(b => b.text).join("\n");
+    if (result.isError) return say(text || "Das Bild konnte nicht erstellt werden.", false);
+    const job = info.job_id || (text.match(/job_id=(job-[a-z0-9]+)/) || [])[1];
+    if (job) poll(job);
+  }
+
+  async function poll(job) {
+    if (polling) return;
+    if (!canCall) return say("Das Bild ist noch in Arbeit. Es erscheint gleich in der nächsten Antwort.", false);
+    polling = true;
+    try { const r = await request("tools/call", { name: "get_result", arguments: { job_id: job } }); polling = false; show(r); }
+    catch { polling = false; say("Das Bild erscheint gleich in der nächsten Antwort.", false); }
+  }
+
+  addEventListener("message", e => {
+    if (e.source !== parent) return;
+    const m = e.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.method) {
+      if (m.method === "ui/notifications/tool-input" && m.params?.arguments?.title) title = String(m.params.arguments.title);
+      if (m.method === "ui/notifications/tool-result") show(m.params);
+      if (m.method === "ui/notifications/tool-cancelled") say("Der Auftrag wurde abgebrochen.", false);
+      if (m.id !== undefined) post(m.method === "ping" || m.method === "ui/resource-teardown"
+        ? { id: m.id, result: {} } : { id: m.id, error: { code: -32601, message: "Method not found" } });
+    } else if (waiting.has(m.id)) {
+      const w = waiting.get(m.id); waiting.delete(m.id);
+      m.error ? w.no(m.error) : w.ok(m.result);
+    }
+  });
+
+  new ResizeObserver(() => post({ method: "ui/notifications/size-changed",
+    params: { width: Math.ceil(document.documentElement.scrollWidth), height: Math.ceil(document.body.getBoundingClientRect().height) } })).observe(document.body);
+
+  request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "BridgeOne", version: "1.0.0" }, appCapabilities: { availableDisplayModes: ["inline"] } })
+    .then(r => { canCall = !!r.hostCapabilities?.serverTools; post({ method: "ui/notifications/initialized" }); });
+})();
+</script>
+</html>
