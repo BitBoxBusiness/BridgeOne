@@ -9,10 +9,11 @@ namespace BridgeOne;
 
 /// <summary>Ein Auftrag an ChatGPT. Drawing = Bild, sonst Textantwort.</summary>
 record Order(bool Drawing, string Message, string Title, bool Automatic, string Task, string Aspect, bool Transparent,
-    string? CopyTo, string? ConversationId, IReadOnlyList<string> Images);
+    string? CopyTo, string? ConversationId, IReadOnlyList<string> Images, string? Project = null);
 
 /// <summary>Ergebnis eines Auftrags: entweder eine Bilddatei (Path) oder ein Text (Answer).</summary>
-record Result(string Id, string Title, string ConversationId, string? Path, string? CopyPath, string? Note, string? Answer);
+record Result(string Id, string Title, string ConversationId, string? Path, string? CopyPath, string? Note, string? Answer,
+    string? Project = null, string? Hint = null);
 
 sealed class Job(string id, Order order)
 {
@@ -46,7 +47,7 @@ static class Jobs
         EnsureOn(settings);
         if (order.CopyTo is not null) CheckCopyFolder(order.CopyTo, settings);
         if (order.Images.Count > 0) CheckAttachments(order.Images, settings);
-        if (order.ConversationId is { } conversation) Conversation.EnsureOwn(conversation);
+        if (order is { Project: null, ConversationId: { } conversation }) Conversation.EnsureOwn(conversation);
         var job = new Job("job-" + Guid.NewGuid().ToString("N")[..10], order);
         if (order.Automatic && !order.Drawing && !settings.AllowAsk)
             throw new BridgeException("Der Nutzer hat nicht erlaubt, dass du ChatGPT von dir aus fragst. Frag ihn, ob du das darfst. " +
@@ -77,7 +78,7 @@ static class Jobs
     public static void EnsureOn(Settings s)
     {
         if (!s.SetupDone) throw new BridgeException("BridgeOne ist noch nicht fertig eingerichtet. Der Nutzer muss BridgeOne einmal öffnen und die Einrichtung abschließen.");
-        if (!s.Enabled) throw new BridgeException("BridgeOne ist ausgeschaltet. Der Nutzer kann es im BridgeOne-Fenster mit dem großen Knopf einschalten.");
+        if (!s.Enabled) throw new BridgeException("BridgeOne ist ausgeschaltet. Der Nutzer kann es im BridgeOne-Fenster mit dem Schalter einschalten.");
     }
 
     static async Task<Result> Run(Job job)
@@ -99,14 +100,13 @@ static class Jobs
             try
             {
                 var o = job.Order;
-                var turn = await Conversation.Run(o.ConversationId, o.Title, Rules, o.Drawing ? DrawMessage(o) : o.Message,
-                    o.Images, o.Drawing, () => drawing = true, stop.Token);
+                var turn = await Conversation.Run(o, Rules, o.Drawing ? DrawMessage(o) : o.Message, () => drawing = true, stop.Token);
                 if (o.Drawing)
                     return turn.Image is null || (string?)turn.Image["status"] == "failed"
                         ? throw Conversation.Explain(turn, "ChatGPT hat kein Bild erstellt.") : Store(job, turn);
                 return turn.Error is not null || turn.Text.Length == 0
                     ? throw Conversation.Explain(turn, "ChatGPT hat nicht vollständig geantwortet.")
-                    : new Result(job.Id, o.Title, turn.ConversationId, null, null, null, turn.Text);
+                    : new Result(job.Id, o.Title, turn.ConversationId, null, null, null, turn.Text, o.Project, Hint(o, turn));
             }
             finally { slots.Release(); }
         }
@@ -118,6 +118,21 @@ static class Jobs
         }
         catch (CodexError e) { throw new BridgeException("ChatGPT hat einen Fehler gemeldet: " + e.Message); }
         finally { if (job.Order is { Automatic: true, Drawing: true } && !drawing) AutoLimit.Release(job.Id); }
+    }
+
+    /// <summary>Sagt Claude, wenn ein neues Gespräch begonnen hat. ChatGPT kennt dann nichts von früher.</summary>
+    static string? Hint(Order o, TurnResult turn)
+    {
+        if (turn.Copied)
+            return "Das Gespräch war in der ChatGPT-App offen. Damit ChatGPT dort nicht die Werkzeuge der App benutzen kann, ging es in einer Kopie mit dem " +
+                "ganzen Verlauf weiter. Das alte heißt jetzt \"(früher)\" und wird später archiviert. Sag das dem Nutzer einmal kurz, nicht bei jedem Auftrag.";
+        if (!turn.Fresh) return null;
+        var hint = turn.Lost ? "Das frühere Gespräch gibt es in ChatGPT nicht mehr, deshalb hat ein neues begonnen. ChatGPT kennt darin nichts von früher." : "";
+        if (o.Project is null) return hint.Length > 0 ? hint : null;
+        if (!turn.Lost) hint = $"Für das Projekt \"{o.Project}\" hat ein neues Gespräch begonnen.";
+        var others = Projects.Others(o.Project);
+        return others.Count == 0 || turn.Lost ? hint : hint + " Andere Projekte mit Gespräch: " + string.Join(", ", others.Select(n => $"\"{n}\"")) +
+            ". War eins davon gemeint, nutze beim nächsten Mal genau diesen Namen.";
     }
 
     static string DrawMessage(Order o) => DrawMark + o.Message + o.Aspect switch
@@ -162,7 +177,7 @@ static class Jobs
             try { copy = WriteNew(folder, SafeName(job.Order.Title), extension, bytes); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { note = "Das Kopieren in den Projektordner hat nicht geklappt: " + e.Message; }
 
-        var done = new Result(job.Id, job.Order.Title, turn.ConversationId, path, copy, note, null);
+        var done = new Result(job.Id, job.Order.Title, turn.ConversationId, path, copy, note, null, job.Order.Project, Hint(job.Order, turn));
         Directory.CreateDirectory(Paths.Jobs);
         foreach (var old in new DirectoryInfo(Paths.Jobs).GetFiles("job-*.json").Where(f => f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-60)))
             old.Delete();

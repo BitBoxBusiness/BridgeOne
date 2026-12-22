@@ -8,77 +8,111 @@ using System.Windows.Shapes;
 namespace BridgeOne;
 
 /// <summary>
-/// Die Brücke oben im Fenster: links Claude, rechts ChatGPT. Jede Seite bekommt Farbe, sobald sie verbunden ist.
-/// Ist BridgeOne an, wandert Licht in beide Richtungen über den Bogen.
+/// Das Bild oben im Fenster: eine Hängebrücke am Abend. Der linke Pfeiler gehört Claude, der rechte ChatGPT.
+/// Ein Pfeiler leuchtet, sobald seine Seite verbunden ist. Ist BridgeOne an, fahren Lichter in beide Richtungen.
 /// </summary>
-sealed class BridgeView : Canvas
+sealed class BridgeView : Border
 {
-    const double W = 348, Deck = 74, Left = 46, Right = W - 46;
-    const string Arch = "M 46,74 C 108,8 240,8 302,74";
-    static readonly SolidColorBrush Idle = Ui.Off;
+    const double W = 404, H = 206, Left = 104, Right = W - Left, Top = 30, Deck = 112, Water = 138;
+    static readonly SolidColorBrush Claude = Brush("#F0906B"), Gpt = Brush("#45D1A6"), Idle = Brush("#566A78"), Quiet = Brush("#A9B8C2");
+    readonly Canvas scene = new() { Width = W, Height = H, HorizontalAlignment = HorizontalAlignment.Center };
 
     public BridgeView()
     {
-        Width = W; Height = 118; HorizontalAlignment = HorizontalAlignment.Center;
+        Height = H; ClipToBounds = true; Child = scene;
+        var sky = new LinearGradientBrush(Ui.Night.Color, Color.FromRgb(0x24, 0x40, 0x4F), 90);
+        sky.Freeze();
+        Background = sky;
         Set(false, false);
     }
 
     public void Set(bool claude, bool gpt, bool open = false)
     {
-        Children.Clear();
-        var both = claude && gpt;
-        Brush road = both && open ? Ui.Span() : Idle;
-        // Hänger vom Bogen zur Fahrbahn; y folgt der Bézierkurve des Bogens
-        for (var i = 1; i <= 9; i++)
+        scene.Children.Clear();
+        open &= claude && gpt;
+        Add(new Rectangle { Width = W * 4, Height = H - Water, Fill = Ui.Night, Opacity = .55 }, -W * 1.5, Water);
+
+        // Tragseile und Hänger; y folgt der Bézierkurve des mittleren Seils
+        Brush cable = open ? Gradient() : Idle;
+        for (var i = 1; i <= 13; i++)
         {
-            var t = i / 10.0;
-            var x = Bezier(t, Left, 108, 240, Right);
-            Add(new Line { X1 = x, X2 = x, Y1 = Bezier(t, Deck, 8, 8, Deck), Y2 = Deck, Stroke = Idle, StrokeThickness = 1.5, Opacity = .7 });
+            var t = i / 14.0;
+            var x = Bezier(t, Left, Left + 56, Right - 56, Right);
+            Add(new Line { X1 = x, X2 = x, Y1 = Bezier(t, Top, Deck + 14, Deck + 14, Top), Y2 = Deck, Stroke = cable is LinearGradientBrush ? Mix(t) : Idle, StrokeThickness = 1, Opacity = .55 });
         }
-        Add(new Line { X1 = Left, X2 = Right, Y1 = Deck, Y2 = Deck, StrokeThickness = 3, Stroke = Idle });
-        Add(new System.Windows.Shapes.Path { Data = Geometry.Parse(Arch), StrokeThickness = 5, Stroke = road, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
-        if (both && open && SystemParameters.ClientAreaAnimation) { Light(Ui.Claude, 0, false); Light(Ui.Gpt, 1.6, true); }
-        Side("Claude", Left, claude, Ui.Claude);
-        Side("ChatGPT", Right, gpt, Ui.Gpt);
-        AutomationProperties.SetName(this, $"Claude: {(claude ? "verbunden" : "nicht verbunden")}, ChatGPT: {(gpt ? "verbunden" : "nicht verbunden")}");
+        Add(Curve($"M {Left},{Top} C {Left + 56},{Deck + 14} {Right - 56},{Deck + 14} {Right},{Top}", cable));
+        Add(Curve($"M {Left},{Top} C {Left - 30},{Deck - 30} {Left - 70},{Deck - 6} -30,{Deck}", open ? Claude : Idle));
+        Add(Curve($"M {Right},{Top} C {Right + 30},{Deck - 30} {Right + 70},{Deck - 6} {W + 30},{Deck}", open ? Gpt : Idle));
+
+        // Fahrbahn
+        Add(new Rectangle { Width = W * 4, Height = 7, Fill = Brush("#3E5563") }, -W * 1.5, Deck);
+        if (open && SystemParameters.ClientAreaAnimation)
+        {
+            Light(Claude, Deck + .5, 0, false); Light(Gpt, Deck + 3.5, 1.1, true);
+            Light(Claude, Deck + .5, 2.6, false); Light(Gpt, Deck + 3.5, 3.5, true);
+        }
+        Side("Claude", Left, claude, Claude);
+        Side("ChatGPT", Right, gpt, Gpt);
+        AutomationProperties.SetName(this, $"Claude: {State(claude)}, ChatGPT: {State(gpt)}");
     }
+
+    static string State(bool on) => on ? "verbunden" : "nicht verbunden";
+
+    static SolidColorBrush Brush(string color)
+    {
+        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        b.Freeze();
+        return b;
+    }
+
+    static LinearGradientBrush Gradient()
+    {
+        var g = new LinearGradientBrush(Claude.Color, Gpt.Color, 0);
+        g.Freeze();
+        return g;
+    }
+
+    static SolidColorBrush Mix(double t) => new(Color.Add(Color.Multiply(Claude.Color, (float)(1 - t)), Color.Multiply(Gpt.Color, (float)t)));
 
     static double Bezier(double t, double a, double b, double c, double d) =>
         (1 - t) * (1 - t) * (1 - t) * a + 3 * (1 - t) * (1 - t) * t * b + 3 * (1 - t) * t * t * c + t * t * t * d;
 
-    void Add(UIElement e) => Children.Add(e);
+    static System.Windows.Shapes.Path Curve(string data, Brush stroke) => new() { Data = Geometry.Parse(data), Stroke = stroke, StrokeThickness = 2.5 };
 
-    void Side(string name, double x, bool on, Brush color)
+    void Add(UIElement e, double x = 0, double y = 0)
     {
-        var dot = new Ellipse { Width = 26, Height = 26, Fill = on ? color : Ui.Back, Stroke = on ? color : Idle, StrokeThickness = 3 };
-        SetLeft(dot, x - 13); SetTop(dot, Deck - 13);
-        Add(dot);
-        if (on)
-        {
-            var check = new Polyline { Points = [new(x - 5, Deck), new(x - 1.5, Deck + 4), new(x + 5.5, Deck - 4)], Stroke = Ui.IsDark ? Ui.Back : Brushes.White, StrokeThickness = 2.5,
-                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
-            Add(check);
-        }
-        var label = Ui.Text(name, 13.5, on ? Ui.Ink : Ui.Soft, true);
-        label.Width = 92; label.TextAlignment = TextAlignment.Center;
-        SetLeft(label, x - 46); SetTop(label, Deck + 19);
-        Add(label);
+        Canvas.SetLeft(e, x); Canvas.SetTop(e, y);
+        scene.Children.Add(e);
     }
 
-    void Light(Brush color, double delay, bool back)
+    void Side(string name, double x, bool on, SolidColorBrush color)
     {
-        var geometry = PathGeometry.CreateFromGeometry(Geometry.Parse(back ? "M 302,74 C 240,8 108,8 46,74" : Arch));
-        geometry.Freeze();
-        var light = new Ellipse { Width = 11, Height = 11, Fill = Ui.Back, Stroke = color, StrokeThickness = 3.5, Opacity = 0 };
-        var move = new TranslateTransform(-5.5, -5.5);
-        light.RenderTransform = move;
-        Add(light);
-        var time = new Duration(TimeSpan.FromSeconds(3.2));
-        var begin = TimeSpan.FromSeconds(delay);
-        DoubleAnimationUsingPath Along(PathAnimationSource source) => new() { PathGeometry = geometry, Source = source, Duration = time, BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever };
-        SetLeft(light, 0); SetTop(light, 0);
-        light.BeginAnimation(LeftProperty, Along(PathAnimationSource.X));
-        light.BeginAnimation(TopProperty, Along(PathAnimationSource.Y));
-        light.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 1, time) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever });
+        Brush fill = on ? color : Idle;
+        if (on)
+        {
+            var clear = Color.FromArgb(0, color.Color.R, color.Color.G, color.Color.B);
+            Add(new Ellipse { Width = 120, Height = 120, Opacity = .3, Fill = new RadialGradientBrush(color.Color, clear) }, x - 60, Top - 56);
+        }
+        Add(new Rectangle { Width = 9, Height = Water - Top + 6, RadiusX = 4.5, RadiusY = 4.5, Fill = fill }, x - 4.5, Top - 6);
+        Add(new Rectangle { Width = 25, Height = 7, RadiusX = 2, RadiusY = 2, Fill = fill }, x - 12.5, Water - 4);
+
+        void Label(string text, double size, Brush brush, bool bold, double y)
+        {
+            var label = Ui.Text(text, size, brush, bold);
+            label.Width = 150; label.TextAlignment = TextAlignment.Center;
+            Add(label, x - 75, y);
+        }
+        Label(name, 15.5, Brushes.White, true, Water + 12);
+        Label(State(on), 12.5, on ? color : Quiet, false, Water + 34);
+    }
+
+    /// <summary>Ein Licht mit Schweif, das über die ganze Fahrbahn fährt.</summary>
+    void Light(SolidColorBrush color, double y, double delay, bool back)
+    {
+        var clear = Color.FromArgb(0, color.Color.R, color.Color.G, color.Color.B);
+        var light = new Rectangle { Width = 34, Height = 3, RadiusX = 1.5, RadiusY = 1.5, Fill = new LinearGradientBrush(back ? color.Color : clear, back ? clear : color.Color, 0) };
+        Add(light, -60, y);
+        light.BeginAnimation(Canvas.LeftProperty, new DoubleAnimation(back ? W + 20 : -54, back ? -54 : W + 20, new Duration(TimeSpan.FromSeconds(5.2)))
+            { BeginTime = TimeSpan.FromSeconds(delay), RepeatBehavior = RepeatBehavior.Forever });
     }
 }

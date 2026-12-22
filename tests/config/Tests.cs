@@ -5,9 +5,15 @@ var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplication
 var classic = Path.Combine(roaming, "Claude", "claude_desktop_config.json");
 var package = Path.Combine(local, "Packages", "Claude_test123");
 var store = Path.Combine(package, "LocalCache", "Roaming", "Claude", "claude_desktop_config.json");
+var data = Path.Combine(local, "Claude-Data", "claude_test123");
+var current = Path.Combine(data, "claude_desktop_config.json");
+// Diese Tests loeschen Claude-Dateien. Auf einem echten Windows-Profil duerfen sie nie laufen, nur unter Wine oder mit umgeleiteten Ordnern.
+var wine = System.Runtime.InteropServices.NativeLibrary.TryGetExport(System.Runtime.InteropServices.NativeLibrary.Load("ntdll.dll"), "wine_get_version", out _);
+if (!wine && roaming == System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData))
+{ Console.WriteLine("ABBRUCH: echtes Windows-Profil, nichts angefasst."); return 99; }
 var failed = 0;
 void Check(string name, bool ok) { Console.WriteLine((ok ? "OK   " : "FEHLER ") + name); if (!ok) failed++; }
-void Reset(bool msix) { File.Delete(classic); if (Directory.Exists(package)) Directory.Delete(package, true); if (msix) Directory.CreateDirectory(Path.GetDirectoryName(store)!); }
+void Reset(bool msix) { File.Delete(classic); if (Directory.Exists(package)) Directory.Delete(package, true); if (Directory.Exists(data)) Directory.Delete(data, true); if (msix) Directory.CreateDirectory(Path.GetDirectoryName(store)!); }
 const string other = """{"mcpServers":{"x":{"command":"a","env":{"T":"1"}}},"preferences":{"a":1.50}}""";
 bool Has(string f, string key) => JsonNode.Parse(File.ReadAllText(f))!["mcpServers"]?[key] is not null;
 
@@ -19,6 +25,10 @@ Reset(true); File.WriteAllText(store, other); ClaudeApp.Connect(); Check("Store-
 Reset(true); File.WriteAllText(store, other); File.WriteAllText(classic, "{}"); ClaudeApp.Connect(); Check("Beide vorhanden: beide eingetragen", Has(store, "bridgeone") && Has(classic, "bridgeone") && ClaudeApp.IsConnected);
 var once = File.ReadAllText(store); ClaudeApp.Connect(); Check("Zweimal verbinden aendert nichts", once == File.ReadAllText(store));
 ClaudeApp.Disconnect(); Check("Austragen laesst andere stehen", JsonNode.DeepEquals(JsonNode.Parse(File.ReadAllText(store)), JsonNode.Parse(other)));
+Reset(true); Directory.CreateDirectory(data); File.WriteAllText(current, other); File.WriteAllText(store, other); ClaudeApp.Connect();
+Check("Neuer Claude-Ordner: eingetragen, andere bleiben", Has(current, "bridgeone") && Has(current, "x") && Has(store, "bridgeone") && ClaudeApp.IsConnected);
+File.WriteAllText(current, other); Check("Nur alte Datei eingetragen gilt nicht als verbunden", !ClaudeApp.IsConnected);
+ClaudeApp.Connect(); ClaudeApp.Disconnect(); Check("Neuer Claude-Ordner: ausgetragen", !Has(current, "bridgeone") && Has(current, "x"));
 foreach (var bad in new[] { "{ kaputt", "[1]", """{"mcpServers":[]}""", """{"a":1,"a":2}""" })
 {
     Reset(false); File.WriteAllText(classic, bad); var threw = false;

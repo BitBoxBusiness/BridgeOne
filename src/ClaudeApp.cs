@@ -27,16 +27,28 @@ static class ClaudeApp
         }
     }
 
+    /// <summary>Datenordner neuerer Store-Versionen. Gibt es dort eine Einstellungsdatei, liest Claude nur noch diese.</summary>
+    static string? NewData
+    {
+        get
+        {
+            var dir = Package is { } p ? Path.Combine(Local, "Claude-Data", Path.GetFileName(p).ToLowerInvariant()) : null;
+            return Directory.Exists(dir) ? dir : null;
+        }
+    }
+
     public static bool IsInstalled => Package is not null || File.Exists(ClassicExe);
 
     static List<string> ConfigFiles(bool create)
     {
         var classic = Path.Combine(Roaming, "Claude", FileName);
         var packaged = Package is { } p ? Path.Combine(p, "LocalCache", "Roaming", "Claude", FileName) : null;
-        var existing = new[] { classic, packaged }.OfType<string>().Where(File.Exists).ToList();
+        var current = NewData is { } d ? Path.Combine(d, FileName) : null;
+        var all = new[] { current, classic, packaged }.OfType<string>().ToList();
+        var existing = all.Where(File.Exists).ToList();
         // Gibt es nur die normale Datei, darf keine zweite im Store-Ordner entstehen:
         // Sie würde die erste verdecken, und alle anderen Verbindungen wären für Claude weg.
-        return existing.Count > 0 || !create ? existing : new[] { classic, packaged }.OfType<string>().ToList();
+        return existing.Count > 0 || !create ? existing : all;
     }
 
     public static bool IsConnected

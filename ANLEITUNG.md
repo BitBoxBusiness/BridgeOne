@@ -37,4 +37,4 @@ Mit dem großen Knopf schaltest du die Verbindung an und aus. Das Fenster darfst
 | Claude antwortet oder zeichnet selbst, statt ChatGPT zu nutzen | Schreib „… mit BridgeOne“ dazu |
 | Kein Bild im Chat zu sehen | Im Ordner Bilder › BridgeOne nachsehen |
 
-**Entfernen:** Windows-Einstellungen › Apps › BridgeOne › Deinstallieren. Deine Bilder und deine anderen Claude-Verbindungen bleiben.
+**Entfernen:** Windows-Einstellungen › Apps › BridgeOne › Deinstallieren. Deine Bilder und deine anderen Claude-Verbindungen bleiben. Auf Wunsch bleiben auch deine Einstellungen. Installierst du BridgeOne später wieder, klicke dort einmal auf **Neu verbinden**.

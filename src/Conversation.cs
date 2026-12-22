@@ -1,17 +1,35 @@
-using System.Collections.Concurrent;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace BridgeOne;
 
-record TurnResult(string ConversationId, JsonObject? Image, string Text, JsonNode? Error);
+record TurnResult(string ConversationId, JsonObject? Image, string Text, JsonNode? Error, bool Fresh = false, bool Lost = false, bool Copied = false);
+
+/// <summary>Was BridgeOne zu einem eigenen Gespräch weiß. Hidden: BridgeOne hat es archiviert, nicht der Nutzer.
+/// Next: Es geht in dieser Kopie weiter. LastTurn: letzte Runde vor der Kopie, solange das Original noch nicht aufgeräumt ist.</summary>
+record Known(string? Project = null, bool Hidden = false, string? Next = null, string? LastTurn = null);
 
 /// <summary>Führt eine Runde in einer Codex-Unterhaltung aus. Sie bleibt in der ChatGPT-/Codex-App sichtbar.</summary>
 static class Conversation
 {
-    static readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new();
     static string KnownFile(string id) => Path.Combine(Paths.Data, "conversations", id);
+
+    static Known ReadKnown(string id)
+    {
+        try { return File.ReadAllText(KnownFile(id)) is { Length: > 0 } text ? JsonSerializer.Deserialize<Known>(text) ?? new() : new(); }
+        catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
+    }
+
+    static void WriteKnown(string id, Known known) => Paths.WriteAtomic(KnownFile(id), JsonSerializer.Serialize(known));
+
+    /// <summary>Merkt am Zeitstempel, auch für andere BridgeOne-Prozesse, dass in diesem Gespräch gerade etwas passiert.</summary>
+    static DateTime Touch(string id)
+    {
+        try { File.SetLastWriteTimeUtc(KnownFile(id), DateTime.UtcNow); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return File.GetLastWriteTimeUtc(KnownFile(id));
+    }
 
     /// <summary>Claude darf nur Unterhaltungen fortsetzen, die BridgeOne selbst begonnen hat, keine fremden.</summary>
     public static void EnsureOwn(string id)
@@ -20,19 +38,88 @@ static class Conversation
             throw new BridgeException("Diese conversation_id gehört zu keiner BridgeOne-Unterhaltung. Lass sie weg, um eine neue zu beginnen.");
     }
 
-    public static async Task<TurnResult> Run(string? existing, string title, string rules, string message, IReadOnlyList<string> images,
-        bool drawing, Action? onDrawing, CancellationToken cancel)
+    /// <summary>Ein Projekt hat genau ein Gespräch. Ohne Projekt zählt die conversation_id, sonst beginnt ein neues.</summary>
+    public static async Task<TurnResult> Run(Order order, string rules, string message, Action? onDrawing, CancellationToken cancel)
     {
-        var gate = existing is null ? null : locks.GetOrAdd(existing, _ => new SemaphoreSlim(1, 1));
-        if (gate is not null) await gate.WaitAsync(cancel);
-        try { return await RunTurn(existing, title, rules, message, images, drawing, onDrawing, cancel); }
-        finally { gate?.Release(); }
+        using var project = order.Project is null ? null : await Gate.Enter("projekt " + Projects.Key(order.Project), cancel);
+        var existing = order.Project is null ? order.ConversationId : Projects.Find(order.Project);
+        // Eine ältere conversation_id führt zur neuesten Kopie desselben Gesprächs.
+        for (var hops = 0; existing is not null && hops < 1000 && ReadKnown(existing).Next is { } next; hops++) existing = next;
+        using var conversation = existing is null ? null : await Gate.Enter("gespräch " + existing, cancel);
+        if (existing is not null) Touch(existing);
+        var turn = await RunTurn(existing, order, rules, message, onDrawing, cancel);
+        // Erst jetzt ist alles gespeichert, und die App zeigt Frage, Antwort und Bild zusammen. Claude wartet nicht darauf.
+        // Kommt gleich der nächste Auftrag, öffnet erst dieser: Ein offenes Gespräch ist gesperrt, und jeder weitere Auftrag bräuchte eine Kopie.
+        var stamp = Touch(turn.ConversationId);
+        if (Settings.Load().ShowChats)
+            _ = Task.Run(() => ChatGptApp.Show(turn.ConversationId, () => File.GetLastWriteTimeUtc(KnownFile(turn.ConversationId)) == stamp), CancellationToken.None);
+        return turn;
     }
 
-    static async Task<TurnResult> RunTurn(string? existing, string title, string rules, string message, IReadOnlyList<string> images,
-        bool drawing, Action? onDrawing, CancellationToken cancel)
+    /// <summary>Setzt ein Gespräch fort. null: Der Nutzer hat es gelöscht oder selbst archiviert.</summary>
+    static async Task<JsonNode?> Resume(CodexClient codex, string id, JsonObject parameters, CancellationToken cancel)
     {
-        await using var codex = await CodexClient.StartAsync(drawing, cancel);
+        parameters = (JsonObject)parameters.DeepClone();
+        parameters["threadId"] = id;
+        parameters["excludeTurns"] = true;
+        for (var second = false; ; second = true)
+            try { return await codex.Request("thread/resume", parameters.DeepClone(), 60, cancel); }
+            catch (CodexError e) when (!second && e.Message.Contains("is archived"))
+            {
+                if (!ReadKnown(id).Hidden) return null;
+                try { await codex.Request("thread/unarchive", new JsonObject { ["threadId"] = id }, 20, cancel); }
+                catch (CodexError) { return null; }
+            }
+            catch (CodexError e) when (e.Message.Contains("no rollout") || e.Message.Contains("not found")) { return null; }
+    }
+
+    static JsonArray Input(Order order, string message)
+    {
+        var input = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = message, ["text_elements"] = new JsonArray() });
+        foreach (var path in order.Images) input.Add(new JsonObject { ["type"] = "localImage", ["path"] = path });
+        return input;
+    }
+
+    static bool IsBusy(CodexError e) => e.Message.Contains("active writer");
+
+    /// <summary>
+    /// Hat die ChatGPT-App das Gespräch offen, darf nur sie hineinschreiben. Dort hätte ChatGPT aber auch die Werkzeuge der App
+    /// (verbundene Dienste, Browser- und PC-Steuerung). Deshalb geht es in einer Kopie mit dem ganzen Verlauf weiter, die BridgeOne selbst führt.
+    /// </summary>
+    static async Task<JsonNode?> Copy(CodexClient codex, string id, JsonObject parameters, CancellationToken cancel)
+    {
+        parameters = (JsonObject)parameters.DeepClone();
+        parameters["threadId"] = id;
+        parameters["excludeTurns"] = true;
+        return await codex.Request("thread/fork", parameters, 60, cancel);
+    }
+
+    static async Task<string?> LastTurn(CodexClient codex, string id) => (string?)(await codex.Request("thread/turns/list",
+        new JsonObject { ["threadId"] = id, ["limit"] = 1, ["sortDirection"] = "desc" }, 20))?["data"]?.AsArray().FirstOrDefault()?["id"];
+
+    /// <summary>
+    /// Räumt Gespräche, die durch eine Kopie ersetzt sind, ins Codex-Archiv, sobald die App sie freigibt.
+    /// Hat der Nutzer dort inzwischen selbst weitergeschrieben, bleiben sie stehen.
+    /// </summary>
+    static async Task ArchiveReplaced(CodexClient codex)
+    {
+        foreach (var file in new DirectoryInfo(Path.Combine(Paths.Data, "conversations")).GetFiles().Where(f => f.Length > 0))
+        {
+            var known = ReadKnown(file.Name);
+            if (known is not { Next: not null, LastTurn: { } last }) continue;
+            try
+            {
+                if (await LastTurn(codex, file.Name) == last) await codex.Request("thread/archive", new JsonObject { ["threadId"] = file.Name }, 15);
+            }
+            catch (CodexError e) when (IsBusy(e)) { continue; } // noch offen, beim nächsten Auftrag wieder
+            catch (CodexError) { } // vom Nutzer gelöscht oder schon archiviert
+            WriteKnown(file.Name, known with { LastTurn = null });
+        }
+    }
+
+    static async Task<TurnResult> RunTurn(string? existing, Order order, string rules, string message, Action? onDrawing, CancellationToken cancel)
+    {
+        await using var codex = await CodexClient.StartAsync(order.Drawing, cancel);
         var account = await ChatGpt.ReadAccount(codex, cancel) ?? throw new BridgeException(ChatGpt.NotLoggedIn);
         await ChatGpt.EnsureNoExtraCost(codex, account, cancel);
 
@@ -74,41 +161,75 @@ static class Conversation
             ["cwd"] = Paths.Images(), ["sandbox"] = "read-only", ["approvalPolicy"] = "never", ["modelProvider"] = "openai",
             ["developerInstructions"] = rules, ["config"] = new JsonObject { ["web_search"] = "live", ["mcp_servers"] = servers },
         };
-        if (existing is not null) { threadParams["threadId"] = existing; threadParams["excludeTurns"] = true; }
-        JsonNode? thread;
-        try { thread = await codex.Request(existing is null ? "thread/start" : "thread/resume", threadParams, 60, cancel); }
-        catch (CodexError) when (existing is not null)
-        { throw new BridgeException("Diese Unterhaltung lässt sich nicht fortsetzen, vermutlich wurde sie gelöscht. Beginne eine neue ohne conversation_id."); }
+        JsonNode? thread = null;
+        var copied = false;
+        if (existing is not null)
+            try { thread = await Resume(codex, existing, threadParams, cancel); }
+            catch (CodexError e) when (IsBusy(e)) { thread = await Copy(codex, existing, threadParams, cancel); copied = true; }
+        var fresh = thread is null;
+        thread ??= await codex.Request("thread/start", threadParams, 60, cancel);
         var id = (string?)thread?["thread"]?["id"] ?? throw new BridgeException("Codex konnte keine Unterhaltung starten.");
-        if (existing is null)
+        var known = fresh || copied ? new Known(order.Project) : ReadKnown(id);
+        if (fresh || copied)
         {
-            await codex.Request("thread/name/set", new JsonObject { ["threadId"] = id, ["name"] = "BridgeOne: " + title }, 20, cancel);
-            Paths.WriteAtomic(KnownFile(id), "");
+            var name = copied && (string?)thread?["thread"]?["name"] is { Length: > 0 } same ? same : "BridgeOne: " + (order.Project ?? order.Title);
+            await codex.Request("thread/name/set", new JsonObject { ["threadId"] = id, ["name"] = name }, 20, cancel);
+            WriteKnown(id, known);
+            if (order.Project is not null) Projects.Set(order.Project, id);
+            if (copied) await Replace(name);
         }
+        try { return await Turn() with { Fresh = fresh, Lost = fresh && existing is not null, Copied = copied }; }
+        finally { await Tidy(); }
 
-        var input = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = message });
-        foreach (var path in images) input.Add(new JsonObject { ["type"] = "localImage", ["path"] = path });
-        var turn = await codex.Request("turn/start", new JsonObject { ["threadId"] = id, ["input"] = input }, 60, cancel);
-        var turnId = (string?)turn?["turn"]?["id"];
-
-        async Task Interrupt()
+        // Das alte Gespräch bleibt lesbar, heißt aber anders, damit in der Verlaufsleiste klar ist, wo es weitergeht.
+        async Task Replace(string name)
         {
+            string? last = null;
             try
             {
-                await codex.Request("turn/interrupt", new JsonObject { ["threadId"] = id, ["turnId"] = turnId }, 5);
-                await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                last = await LastTurn(codex, existing!);
+                await codex.Request("thread/name/set", new JsonObject { ["threadId"] = existing, ["name"] = name + " (früher)" }, 20);
             }
-            catch (Exception e) when (e is CodexError or BridgeException or TimeoutException) { }
+            catch (Exception e) when (e is CodexError or BridgeException) { }
+            WriteKnown(existing!, ReadKnown(existing!) with { Next = id, LastTurn = last });
         }
 
-        Task first;
-        try { first = await Task.WhenAny(finished.Task, secondImage.Task, codex.Exited).WaitAsync(cancel); }
-        catch (OperationCanceledException) { await Interrupt(); throw; }
-        if (first == secondImage.Task) await Interrupt();
-        lock (sync)
+        // Schalter "Chats in ChatGPT anzeigen" aus: Neue Gespräche verschwinden über Codex' offizielles Archiv aus der Verlaufsleiste.
+        async Task Tidy()
         {
-            var error = finished.Task.IsCompletedSuccessfully ? finished.Task.Result["error"] : JsonValue.Create("abgebrochen");
-            return new TurnResult(id, image, final.Length > 0 ? final : text, error);
+            var hide = !Settings.Load().ShowChats && (fresh || known.Hidden);
+            if (hide)
+                try { await codex.Request("thread/archive", new JsonObject { ["threadId"] = id }, 15); }
+                catch (Exception e) when (e is CodexError or BridgeException) { }
+            if (hide != known.Hidden) WriteKnown(id, known with { Hidden = hide });
+            try { await ArchiveReplaced(codex); }
+            catch (Exception e) when (e is CodexError or BridgeException or IOException or UnauthorizedAccessException) { }
+        }
+
+        async Task<TurnResult> Turn()
+        {
+            var turn = await codex.Request("turn/start", new JsonObject { ["threadId"] = id, ["input"] = Input(order, message) }, 60, cancel);
+            var turnId = (string?)turn?["turn"]?["id"];
+
+            async Task Interrupt()
+            {
+                try
+                {
+                    await codex.Request("turn/interrupt", new JsonObject { ["threadId"] = id, ["turnId"] = turnId }, 5);
+                    await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (Exception e) when (e is CodexError or BridgeException or TimeoutException) { }
+            }
+
+            Task first;
+            try { first = await Task.WhenAny(finished.Task, secondImage.Task, codex.Exited).WaitAsync(cancel); }
+            catch (OperationCanceledException) { await Interrupt(); throw; }
+            if (first == secondImage.Task) await Interrupt();
+            lock (sync)
+            {
+                var error = finished.Task.IsCompletedSuccessfully ? finished.Task.Result["error"] : JsonValue.Create("abgebrochen");
+                return new TurnResult(id, image, final.Length > 0 ? final : text, error);
+            }
         }
     }
 

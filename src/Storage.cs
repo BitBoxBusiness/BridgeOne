@@ -52,6 +52,8 @@ record Settings
     public bool AllowAsk { get; init; } = true;
     /// <summary>Bilddateien in Projektordner kopieren und Bilder vom PC an ChatGPT schicken.</summary>
     public bool AllowCopy { get; init; } = true;
+    /// <summary>Gespräche in der ChatGPT-App öffnen und in ihrer Verlaufsleiste lassen.</summary>
+    public bool ShowChats { get; init; } = true;
     public bool SetupDone { get; init; }
 
     /// <summary>Fehlt die Datei oder ist sie kaputt, gilt: ausgeschaltet.</summary>

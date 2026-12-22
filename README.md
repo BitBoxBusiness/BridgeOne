@@ -5,4 +5,4 @@ Windows-11-Programm, das die Claude-Desktop-App mit ChatGPT verbindet: Claude ka
 - [ANLEITUNG.md](ANLEITUNG.md): Einrichtung und Benutzung
 - [UEBERGABE.md](UEBERGABE.md): Stand, Regeln und Aufbau für die Weiterarbeit
 
-`build.sh` baut `out/Setup.exe` unter Linux (dotnet-sdk-10.0 und nsis).
+`build.sh` baut `out/Setup.exe` unter Linux (dotnet-sdk-10.0 und nsis). `build-windows.sh` baut sie unter Windows.

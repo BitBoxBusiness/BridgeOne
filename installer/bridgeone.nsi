@@ -14,13 +14,13 @@ InstallDir "$LOCALAPPDATA\Programs\BridgeOne"
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
 ManifestDPIAware true
-BrandingText "BridgeOne 1.0"
+BrandingText "BridgeOne 1.1"
 !define MUI_ICON "..\src\bridgeone.ico"
 !define MUI_UNICON "..\src\bridgeone.ico"
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey /LANG=1031 "ProductName" "BridgeOne"
 VIAddVersionKey /LANG=1031 "FileDescription" "BridgeOne Setup"
-VIAddVersionKey /LANG=1031 "FileVersion" "1.0.0.0"
+VIAddVersionKey /LANG=1031 "FileVersion" "1.1.0.0"
 VIAddVersionKey /LANG=1031 "LegalCopyright" "BridgeOne"
 
 !insertmacro MUI_PAGE_INSTFILES
@@ -50,12 +50,12 @@ Section
   RMDir /r "$INSTDIR\codex"
   SetOutPath "$INSTDIR"
   ClearErrors
-  File /r "${STAGE}/*.*"
+  File /r "${STAGE}\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\BridgeOne.lnk" "$INSTDIR\BridgeOne.exe"
   CreateShortcut "$DESKTOP\BridgeOne.lnk" "$INSTDIR\BridgeOne.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "BridgeOne"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.1.0"
   WriteRegStr HKCU "${KEY}" "Publisher" "BridgeOne"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\BridgeOne.exe"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -83,6 +83,9 @@ Section "Uninstall"
   Delete "$DESKTOP\BridgeOne.lnk"
   ; $INSTDIR enthaelt nur mitgelieferte Dateien. Bilder liegen in "Bilder\BridgeOne" und bleiben.
   RMDir /r "$INSTDIR"
+  ; Einstellungen und Projektzuordnung nur auf ausdruecklichen Wunsch loeschen
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Auch deine Einstellungen und die Zuordnung der Projekte löschen?$\r$\n$\r$\nBei „Nein“ sind sie nach einer neuen Installation wieder da. Deine Bilder bleiben immer." /SD IDNO IDNO behalten
   RMDir /r "$PROFILE\.bridgeone"
+  behalten:
   DeleteRegKey HKCU "${KEY}"
 SectionEnd

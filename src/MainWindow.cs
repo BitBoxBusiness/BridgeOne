@@ -10,8 +10,8 @@ namespace BridgeOne;
 
 sealed class MainWindow : Window
 {
-    readonly StackPanel page = new() { Margin = new Thickness(28, 20, 28, 24) };
-    readonly BridgeView bridge = new() { Margin = new Thickness(0, 0, 0, 18) };
+    readonly StackPanel page = new() { Margin = new Thickness(26, 22, 26, 26) };
+    readonly BridgeView bridge = new();
     Settings settings = Settings.Load();
     CancellationTokenSource work = new();
     string? accountProblem;
@@ -20,27 +20,31 @@ sealed class MainWindow : Window
     public MainWindow()
     {
         Title = "BridgeOne";
-        Width = 420; MinHeight = 470; MaxHeight = SystemParameters.WorkArea.Height; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Width = 420; MinHeight = 440; MaxHeight = SystemParameters.WorkArea.Height; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Ui.Back; UseLayoutRounding = true;
         FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI");
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/bridgeone.ico"));
-        Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = page, Focusable = false };
+        Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { bridge, page } }, Focusable = false };
         var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         var connected = ClaudeApp.IsConnected;
+        var changed = 0;
         refresh.Tick += (_, _) =>
         {
-            if (!onMain || ClaudeApp.IsConnected == connected) return;
+            // Erst beim zweiten Mal glauben: Schreibt Claude gerade seine Einstellungen, ist die Datei kurz nicht lesbar.
+            changed = ClaudeApp.IsConnected == connected ? 0 : changed + 1;
+            if (!onMain || changed < 2) return;
             connected = !connected;
+            changed = 0;
             ShowMain();
         };
         refresh.Start();
         Closed += (_, _) => work.Cancel();
         SourceInitialized += (_, _) =>
         {
-            // Titelleiste in der Farbe des Fensters (Windows 11). Ältere Systeme ignorieren das.
+            // Titelleiste geht in den Abendhimmel über (Windows 11). Ältere Systeme ignorieren das.
             var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-            var dark = Ui.IsDark ? 1 : 0;
-            var color = Ui.Back.Color.R | Ui.Back.Color.G << 8 | Ui.Back.Color.B << 16;
+            var dark = 1;
+            var color = Ui.Night.Color.R | Ui.Night.Color.G << 8 | Ui.Night.Color.B << 16;
             _ = DwmSetWindowAttribute(handle, 20, ref dark, 4);
             _ = DwmSetWindowAttribute(handle, 35, ref color, 4);
         };
@@ -56,7 +60,6 @@ sealed class MainWindow : Window
     {
         onMain = false;
         page.Children.Clear();
-        page.Children.Add(bridge);
         foreach (var e in elements) page.Children.Add(e);
     }
 
@@ -68,7 +71,7 @@ sealed class MainWindow : Window
     }
 
     static UIElement[] Header(int step, string title, string text) =>
-        [Ui.Text($"Schritt {step} von 3", 13, Ui.Soft), Ui.Text(title, 23, bold: true, top: 2), Ui.Text(text, 14.5, Ui.Soft, top: 6)];
+        [Ui.Steps(step), Ui.Text($"Schritt {step} von 3", 13, Ui.Soft), Ui.Text(title, 23, bold: true, top: 2), Ui.Text(text, 14.5, Ui.Soft, top: 6)];
 
     void Change(Settings next)
     {
@@ -249,7 +252,10 @@ sealed class MainWindow : Window
             rules.Children.Add(Ui.Switch("Bilddateien austauschen", "Bilder in Projektordner kopieren und Bilder vom PC an ChatGPT schicken.", draft.AllowCopy, v => draft = draft with { AllowCopy = v }));
             UIElement[] head = setup ? Header(3, "Was darf Claude?", "Worum du selbst bittest, ist immer erlaubt.")
                 : [Ui.Text("Was darf Claude?", 23, bold: true), Ui.Text("Worum du selbst bittest, ist immer erlaubt.", 14.5, Ui.Soft, top: 6)];
-            List<UIElement> all = [.. head, Ui.Panel(rules, 16), Space(4),
+            // Gilt sofort, auch ohne "Speichern"
+            var chats = Ui.Switch("Chats in ChatGPT anzeigen", "Öffnet das Gespräch in der ChatGPT-App unter Codex. Gilt sofort.", draft.ShowChats,
+                v => { draft = draft with { ShowChats = v }; Change(settings with { ShowChats = v }); });
+            List<UIElement> all = [.. head, Ui.Panel(rules, 16), Ui.Panel(chats), Space(4),
                 Ui.Button(setup ? "Fertig" : "Speichern", () => { Change(setup ? draft with { SetupDone = true, Enabled = true } : draft with { Enabled = settings.Enabled }); ShowMain(); if (setup) _ = CheckAccount(); })];
             if (!setup)
             {
@@ -263,20 +269,24 @@ sealed class MainWindow : Window
 
     // ---------- Hauptfenster ----------
 
-    void ShowMain()
+    void ShowMain() => ShowMain(false);
+
+    void ShowMain(bool toggled)
     {
         var on = settings.Enabled;
         var connected = ClaudeApp.IsConnected;
         bridge.Set(claude: connected, gpt: accountProblem is null, open: on && connected && accountProblem is null);
-        var status = Ui.Text(on && !connected ? "Eingeschaltet, aber nicht mit Claude verbunden." : on ? "Claude und ChatGPT sind verbunden." : "Die Verbindung ist ausgeschaltet.", 14.5, Ui.Soft, top: 18);
-        status.TextAlignment = TextAlignment.Center;
-        List<UIElement> all = [Ui.Power(on, () => { Change(settings with { Enabled = !settings.Enabled }); ShowMain(); }), status];
+        var ready = connected && accountProblem is null;
+        var title = !on ? "Ausgeschaltet" : ready ? "Eingeschaltet" : "Nicht bereit";
+        var detail = !on ? "Claude und ChatGPT sind getrennt." : ready ? "Claude und ChatGPT arbeiten zusammen." : "Die Verbindung ist unterbrochen.";
+        List<UIElement> all = [Ui.Power(on, title, detail, toggled, () => { Change(settings with { Enabled = !settings.Enabled }); ShowMain(true); })];
         if (accountProblem is not null) all.Add(Ui.Panel(new StackPanel { Children = { Ui.Text(accountProblem), Ui.Button("Mit ChatGPT anmelden", () => _ = ShowChatGpt()) } }, 20));
         if (!connected) all.Add(Ui.Panel(new StackPanel { Children = { Ui.Text("BridgeOne ist nicht mehr mit Claude verbunden."), Ui.Button("Neu verbinden", ShowClaude) } }, 20));
-        var images = Ui.Button("Bilder", () => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { Paths.Images() } })?.Dispose(), false);
-        var options = Ui.Button("Einstellungen", ShowPermissions, false);
-        images.Margin = new Thickness(0, 0, 5, 0); options.Margin = new Thickness(5, 0, 0, 0);
-        all.Add(new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new Thickness(0, 20, 0, 0), Children = { images, options } });
+        var images = Ui.Row("\uE8B9", "Bilder", () => Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { Paths.Images() } })?.Dispose());
+        var options = Ui.Row("\uE713", "Einstellungen", ShowPermissions);
+        var rows = Ui.Panel(new StackPanel { Children = { images, options } }, 18);
+        rows.Padding = new Thickness(4);
+        all.Add(rows);
         Show([.. all]);
         onMain = true;
     }
