@@ -37,7 +37,11 @@ BridgeOne verbindet die Claude-Desktop-App per MCP mit ChatGPT, über das offizi
 - Getestet: Kontenlogik, Fensterseiten hell und dunkel, Anmeldung starten/abbrechen, Konto entfernen, Meldung bei nicht angemeldetem Konto, Aufträge im Hauptkonto, Drüberinstallieren. **Offen:** Anmeldung und Aufträge mit einem echten zweiten Konto, Kontrastmodus.
 - Vorige Fassung: `Sicherung/BridgeOne-1.1.dll`, `Sicherung/Setup-1.1.exe`, `Sicherung/Quelle-1.1/`.
 
-**Version 1.3.0, 23.12.2026 (installiert, DLL-SHA256 17d3089a…, `out/Setup.exe` SHA256 e916382b…):**
+**Version 1.4.0, 23.12.2026 (installiert, DLL-SHA256 a7b091c4…, `out/Setup.exe` SHA256 da8ee7f6…):**
+- **Echte Logos** (Wunsch des Nutzers): `src/AppLogo.cs` holt sie zur Laufzeit aus den installierten Apps Claude und ChatGPT (`IShellItemImageFactory`, `shell:AppsFolder`). BridgeOne liefert keine fremden Logos mit. Fehlt eine App, erscheint die alte Sprechblase. Das ChatGPT-Zeichen ist freistehend und bekommt eine schwarze Kachel.
+- Vorige Fassung: `Sicherung/BridgeOne-1.3.dll`, `Sicherung/Setup-1.3.exe`, `Sicherung/Quelle-1.3/`.
+
+**Version 1.3.0, 23.12.2026 (DLL-SHA256 17d3089a…, `out/Setup.exe` SHA256 e916382b…):**
 - **Glas-Look nach dem Vorbild von Liquid Glass** (Wunsch des Nutzers): Windows-Acryl hinter dem Fenster (`DwmSetWindowAttribute` 38), darüber `Ui.Backdrop` mit Farblicht, Glasflächen (`Card`), Lichtkanten (`Rim`), Kapselknöpfe. Echte Lichtbrechung gibt es nur in Apples eigenen Programmen. `Ui.Glass` ist aus ohne Windows-Transparenzeffekte und im Kontrastmodus, dann deckende Flächen wie in 1.2 (nicht getestet).
 - Vorige Fassung: `Sicherung/BridgeOne-1.2.dll`, `Sicherung/Setup-1.2.exe`, `Sicherung/Quelle-1.2/`.
 - GitHub: Quellcode auf `main`, Setup.exe im Zweig `download` (ohne Verlauf, per Git hochgeladen), von README und Release verlinkt.

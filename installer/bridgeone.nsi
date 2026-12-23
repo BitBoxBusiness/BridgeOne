@@ -17,10 +17,10 @@ ManifestDPIAware true
 BrandingText "BridgeOne 1.1"
 !define MUI_ICON "..\src\bridgeone.ico"
 !define MUI_UNICON "..\src\bridgeone.ico"
-VIProductVersion "1.3.0.0"
+VIProductVersion "1.4.0.0"
 VIAddVersionKey /LANG=1031 "ProductName" "BridgeOne"
 VIAddVersionKey /LANG=1031 "FileDescription" "BridgeOne Setup"
-VIAddVersionKey /LANG=1031 "FileVersion" "1.3.0.0"
+VIAddVersionKey /LANG=1031 "FileVersion" "1.4.0.0"
 VIAddVersionKey /LANG=1031 "LegalCopyright" "BridgeOne"
 
 !insertmacro MUI_PAGE_INSTFILES
@@ -55,7 +55,7 @@ Section
   CreateShortcut "$SMPROGRAMS\BridgeOne.lnk" "$INSTDIR\BridgeOne.exe"
   CreateShortcut "$DESKTOP\BridgeOne.lnk" "$INSTDIR\BridgeOne.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "BridgeOne"
-  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.3.0"
+  WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.4.0"
   WriteRegStr HKCU "${KEY}" "Publisher" "BridgeOne"
   WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\BridgeOne.exe"
   WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

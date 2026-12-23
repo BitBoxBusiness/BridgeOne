@@ -41,8 +41,8 @@ sealed class BridgeView : Border
         {
             Dot(Ui.Claude, from, to, 0); Dot(Ui.Gpt, to, from, 1.6);
         }
-        Side("Claude", "\uE8BD", Left, claude, Ui.Claude);
-        Side("ChatGPT", "\uE8F2", Right, gpt, Ui.Gpt);
+        Side("Claude", AppLogo.Claude, "\uE8BD", Left, claude, Ui.Claude);
+        Side("ChatGPT", AppLogo.ChatGpt, "\uE8F2", Right, gpt, Ui.Gpt);
         AutomationProperties.SetName(this, $"Claude: {State(claude)}, ChatGPT: {State(gpt)}");
     }
 
@@ -54,14 +54,29 @@ sealed class BridgeView : Border
         scene.Children.Add(e);
     }
 
-    void Side(string name, string glyph, double x, bool on, SolidColorBrush color)
+    /// <summary>Das echte App-Logo, unverändert in Form und Farbe. Ist die Seite nicht verbunden, ist es nur blasser.</summary>
+    void Logo(AppLogo logo, double x, bool on)
     {
-        var icon = Ui.Icon(glyph, 30, on ? Brushes.White : Ui.Soft);
-        icon.HorizontalAlignment = HorizontalAlignment.Center;
-        Add(new Border { Width = Tile, Height = Tile, CornerRadius = new CornerRadius(19), Background = on ? color : Ui.Fill, Opacity = on && Ui.Glass ? .88 : 1 }, x - Tile / 2, Top);
-        // Lichtkante und ein Schimmer von oben, wie bei gewölbtem Glas
-        var shine = new LinearGradientBrush(Color.FromArgb(0x59, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90);
-        Add(new Border { Width = Tile, Height = Tile, CornerRadius = new CornerRadius(19), BorderBrush = Ui.Rim, BorderThickness = new Thickness(Ui.Glass ? 1.2 : 0), Background = Ui.Glass ? shine : null, Child = icon }, x - Tile / 2, Top);
+        var size = logo.Tile ? Tile : Tile * .64;
+        var image = new Image { Source = logo.Image, Width = size, Height = size };
+        RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+        Add(new Border { Width = Tile, Height = Tile, CornerRadius = new CornerRadius(16), Child = image, Opacity = on ? 1 : .38,
+            Background = logo.Tile ? null : logo.Light ? Brushes.Black : Brushes.White }, x - Tile / 2, Top);
+        if (!logo.Tile) Add(new Border { Width = Tile, Height = Tile, CornerRadius = new CornerRadius(16), BorderBrush = Ui.Rim, BorderThickness = new Thickness(1) }, x - Tile / 2, Top);
+    }
+
+    void Side(string name, AppLogo? logo, string glyph, double x, bool on, SolidColorBrush color)
+    {
+        if (logo is not null) Logo(logo, x, on);
+        else
+        {
+            var icon = Ui.Icon(glyph, 30, on ? Brushes.White : Ui.Soft);
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            Add(new Border { Width = Tile, Height = Tile, CornerRadius = new CornerRadius(19), Background = on ? color : Ui.Fill, Opacity = on && Ui.Glass ? .88 : 1 }, x - Tile / 2, Top);
+            // Lichtkante und ein Schimmer von oben, wie bei gewölbtem Glas
+            var shine = new LinearGradientBrush(Color.FromArgb(0x59, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90);
+            Add(new Border { Width = Tile, Height = Tile, CornerRadius = new CornerRadius(19), BorderBrush = Ui.Rim, BorderThickness = new Thickness(Ui.Glass ? 1.2 : 0), Background = Ui.Glass ? shine : null, Child = icon }, x - Tile / 2, Top);
+        }
         void Label(string text, double size, Brush brush, bool bold, double y)
         {
             var label = Ui.Text(text, size, brush, bold);

@@ -15,7 +15,7 @@ static class ClaudeApp
 
     static string Roaming => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
     static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-    static string ClassicExe => Path.Combine(Local, "AnthropicClaude", "claude.exe");
+    public static string ClassicExe => Path.Combine(Local, "AnthropicClaude", "claude.exe");
 
     /// <summary>Ordner der Store-Version (MSIX), falls vorhanden.</summary>
     static string? Package

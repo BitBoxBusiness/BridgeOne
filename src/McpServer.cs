@@ -108,7 +108,7 @@ sealed class McpServer
         {
             ["protocolVersion"] = Versions.Contains(wanted) ? wanted : Versions[0],
             ["capabilities"] = new JsonObject { ["tools"] = new JsonObject(), ["resources"] = new JsonObject() },
-            ["serverInfo"] = new JsonObject { ["name"] = "BridgeOne", ["version"] = "1.3.0" },
+            ["serverInfo"] = new JsonObject { ["name"] = "BridgeOne", ["version"] = "1.4.0" },
             ["instructions"] = Instructions,
         };
     }
