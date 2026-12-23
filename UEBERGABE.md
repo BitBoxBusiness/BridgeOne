@@ -29,6 +29,14 @@ BridgeOne verbindet die Claude-Desktop-App per MCP mit ChatGPT, über das offizi
 - Setup nie aus der Claude-Umgebung heraus direkt starten, sonst leitet Windows Schreibzugriffe um; über den Desktop starten.
 - Vorige Fassung: `Sicherung/BridgeOne-vor-1.1.dll`, `Sicherung/Quelle-1.0-Projektgespraeche/`.
 
+**Version 1.2.0, 23.12.2026 (installiert, DLL-SHA256 cce9b56f…, `out/Setup.exe` SHA256 9f3b5a6a…):**
+- **Mehrere ChatGPT-Konten** (`Accounts.cs`, `.bridgeone/accounts.json`). Hauptkonto = Id "", normaler Codex-Login. Jedes weitere hat einen eigenen `CODEX_HOME` unter `.bridgeone/accounts/<id>/`. Das Projekt bestimmt das Konto (`Projects.SetAccount`), `Kept` merkt Gespräche anderer Konten. Claude kann das Konto nicht wählen.
+- **Bewusst kein automatischer Wechsel bei leerem Kontingent:** OpenAIs Nutzungsbedingungen verbieten, Limits zu umgehen. Mehrere Claude-Konten kann BridgeOne nicht umschalten, das geht nur in der Claude-App.
+- **Limit-Anzeige** im Fenster (`account/rateLimits/read`, alle 5 Minuten bei sichtbarem Fenster).
+- **Aussehen nach Apples Regeln:** `Ui.cs`, `BridgeView.cs`, `MainWindow.cs`; hell, dunkel, Kontrastmodus.
+- Getestet: Kontenlogik, Fensterseiten hell und dunkel, Anmeldung starten/abbrechen, Konto entfernen, Meldung bei nicht angemeldetem Konto, Aufträge im Hauptkonto, Drüberinstallieren. **Offen:** Anmeldung und Aufträge mit einem echten zweiten Konto, Kontrastmodus.
+- Vorige Fassung: `Sicherung/BridgeOne-1.1.dll`, `Sicherung/Setup-1.1.exe`, `Sicherung/Quelle-1.1/`.
+
 **Aufbau (`src/`):** `McpServer.cs` Werkzeuge für Claude (`BridgeOne.exe --mcp`), `Jobs.cs` Aufträge und Grenzen, `Conversation.cs` und `CodexClient.cs` Codex app-server, `ClaudeApp.cs` Eintrag in `claude_desktop_config.json` (normale und Store-Version), `CodexDownload.cs` Codex beim ersten Start laden, `MainWindow.cs`, `Ui.cs`, `BridgeView.cs` Fenster, `viewer.html` Bildanzeige im Chat.
 
 **Bauen:** `build.sh` läuft unter Linux (dotnet-sdk-10.0, nsis). Die Tests in `tests/` erwarten die Wine-Umgebung der Cloud-Sitzung und laufen nicht direkt unter Windows.

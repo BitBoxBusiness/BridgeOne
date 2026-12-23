@@ -12,7 +12,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <DebugType>none</DebugType>
     <AssemblyName>BridgeOne</AssemblyName>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>BridgeOne</Product>
     <ApplicationIcon>bridgeone.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>

@@ -7,8 +7,8 @@ namespace BridgeOne;
 record TurnResult(string ConversationId, JsonObject? Image, string Text, JsonNode? Error, bool Fresh = false, bool Lost = false, bool Copied = false);
 
 /// <summary>Was BridgeOne zu einem eigenen Gespräch weiß. Hidden: BridgeOne hat es archiviert, nicht der Nutzer.
-/// Next: Es geht in dieser Kopie weiter. LastTurn: letzte Runde vor der Kopie, solange das Original noch nicht aufgeräumt ist.</summary>
-record Known(string? Project = null, bool Hidden = false, string? Next = null, string? LastTurn = null);
+/// Account: das ChatGPT-Konto, zu dem es gehört. Next: Es geht in dieser Kopie weiter. LastTurn: letzte Runde vor der Kopie, solange das Original noch nicht aufgeräumt ist.</summary>
+record Known(string? Project = null, bool Hidden = false, string? Next = null, string? LastTurn = null, string Account = "");
 
 /// <summary>Führt eine Runde in einer Codex-Unterhaltung aus. Sie bleibt in der ChatGPT-/Codex-App sichtbar.</summary>
 static class Conversation
@@ -42,16 +42,23 @@ static class Conversation
     public static async Task<TurnResult> Run(Order order, string rules, string message, Action? onDrawing, CancellationToken cancel)
     {
         using var project = order.Project is null ? null : await Gate.Enter("projekt " + Projects.Key(order.Project), cancel);
-        var existing = order.Project is null ? order.ConversationId : Projects.Find(order.Project);
+        // Das Konto steht fest: beim Projekt, sonst beim Gespräch. Nur Neues beginnt im Standardkonto.
+        var accounts = Accounts.Load();
+        var (account, existing) = order.Project is null
+            ? (order.ConversationId is { } given ? ReadKnown(given).Account : accounts.Default, order.ConversationId)
+            : Projects.Find(order.Project) ?? (accounts.Default, null);
+        if (accounts.Find(account) is null)
+            throw new BridgeException("Das ChatGPT-Konto dieses Gesprächs gibt es in BridgeOne nicht mehr. Der Nutzer kann in BridgeOne unter Projekte ein anderes wählen.");
         // Eine ältere conversation_id führt zur neuesten Kopie desselben Gesprächs.
         for (var hops = 0; existing is not null && hops < 1000 && ReadKnown(existing).Next is { } next; hops++) existing = next;
         using var conversation = existing is null ? null : await Gate.Enter("gespräch " + existing, cancel);
         if (existing is not null) Touch(existing);
-        var turn = await RunTurn(existing, order, rules, message, onDrawing, cancel);
+        var turn = await RunTurn(existing, account, order, rules, message, onDrawing, cancel);
         // Erst jetzt ist alles gespeichert, und die App zeigt Frage, Antwort und Bild zusammen. Claude wartet nicht darauf.
         // Kommt gleich der nächste Auftrag, öffnet erst dieser: Ein offenes Gespräch ist gesperrt, und jeder weitere Auftrag bräuchte eine Kopie.
         var stamp = Touch(turn.ConversationId);
-        if (Settings.Load().ShowChats)
+        // Gespräche weiterer Konten kennt die App nicht: Sie ist im Hauptkonto angemeldet.
+        if (account == "" && Settings.Load().ShowChats)
             _ = Task.Run(() => ChatGptApp.Show(turn.ConversationId, () => File.GetLastWriteTimeUtc(KnownFile(turn.ConversationId)) == stamp), CancellationToken.None);
         return turn;
     }
@@ -101,12 +108,12 @@ static class Conversation
     /// Räumt Gespräche, die durch eine Kopie ersetzt sind, ins Codex-Archiv, sobald die App sie freigibt.
     /// Hat der Nutzer dort inzwischen selbst weitergeschrieben, bleiben sie stehen.
     /// </summary>
-    static async Task ArchiveReplaced(CodexClient codex)
+    static async Task ArchiveReplaced(CodexClient codex, string account)
     {
         foreach (var file in new DirectoryInfo(Path.Combine(Paths.Data, "conversations")).GetFiles().Where(f => f.Length > 0))
         {
             var known = ReadKnown(file.Name);
-            if (known is not { Next: not null, LastTurn: { } last }) continue;
+            if (known is not { Next: not null, LastTurn: { } last } || known.Account != account) continue;
             try
             {
                 if (await LastTurn(codex, file.Name) == last) await codex.Request("thread/archive", new JsonObject { ["threadId"] = file.Name }, 15);
@@ -117,10 +124,10 @@ static class Conversation
         }
     }
 
-    static async Task<TurnResult> RunTurn(string? existing, Order order, string rules, string message, Action? onDrawing, CancellationToken cancel)
+    static async Task<TurnResult> RunTurn(string? existing, string login, Order order, string rules, string message, Action? onDrawing, CancellationToken cancel)
     {
-        await using var codex = await CodexClient.StartAsync(order.Drawing, cancel);
-        var account = await ChatGpt.ReadAccount(codex, cancel) ?? throw new BridgeException(ChatGpt.NotLoggedIn);
+        await using var codex = await CodexClient.StartAsync(order.Drawing, login, cancel);
+        var account = await ChatGpt.ReadAccount(codex, cancel) ?? throw new BridgeException(ChatGpt.NotLoggedIn(login));
         await ChatGpt.EnsureNoExtraCost(codex, account, cancel);
 
         var sync = new object();
@@ -169,13 +176,13 @@ static class Conversation
         var fresh = thread is null;
         thread ??= await codex.Request("thread/start", threadParams, 60, cancel);
         var id = (string?)thread?["thread"]?["id"] ?? throw new BridgeException("Codex konnte keine Unterhaltung starten.");
-        var known = fresh || copied ? new Known(order.Project) : ReadKnown(id);
+        var known = fresh || copied ? new Known(order.Project, Account: login) : ReadKnown(id);
         if (fresh || copied)
         {
             var name = copied && (string?)thread?["thread"]?["name"] is { Length: > 0 } same ? same : "BridgeOne: " + (order.Project ?? order.Title);
             await codex.Request("thread/name/set", new JsonObject { ["threadId"] = id, ["name"] = name }, 20, cancel);
             WriteKnown(id, known);
-            if (order.Project is not null) Projects.Set(order.Project, id);
+            if (order.Project is not null) Projects.Set(order.Project, id, login);
             if (copied) await Replace(name);
         }
         try { return await Turn() with { Fresh = fresh, Lost = fresh && existing is not null, Copied = copied }; }
@@ -202,7 +209,7 @@ static class Conversation
                 try { await codex.Request("thread/archive", new JsonObject { ["threadId"] = id }, 15); }
                 catch (Exception e) when (e is CodexError or BridgeException) { }
             if (hide != known.Hidden) WriteKnown(id, known with { Hidden = hide });
-            try { await ArchiveReplaced(codex); }
+            try { await ArchiveReplaced(codex, login); }
             catch (Exception e) when (e is CodexError or BridgeException or IOException or UnauthorizedAccessException) { }
         }
 
@@ -238,7 +245,7 @@ static class Conversation
     {
         var limit = (string?)r.Image?["failure"]?["type"] == "usageLimitExceeded"
             || (r.Error is JsonObject o && o["codexErrorInfo"] is JsonValue v && v.TryGetValue<string>(out var code) && code == "usageLimitExceeded");
-        if (limit) return new("Das Kontingent deines ChatGPT-Abos ist gerade aufgebraucht. Bitte später noch einmal versuchen.");
+        if (limit) return new("Das Kontingent deines ChatGPT-Abos ist gerade aufgebraucht." + ChatGpt.WithoutChatGpt);
         if (r.Error is JsonObject e && (string?)e["message"] is { Length: > 0 } message) return new("ChatGPT hat einen Fehler gemeldet: " + message);
         return new(what + (r.Text.Length > 0 ? " Antwort von ChatGPT: " + r.Text : ""));
     }

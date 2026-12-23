@@ -26,7 +26,7 @@ native = {f.name: {} for f in files if f.name not in managed}
 if "coreclr.dll" not in native or "hostpolicy.dll" not in native or "System.Private.CoreLib.dll" not in managed:
     sys.exit("Der Programmordner ist unvollständig.")
 
-app, pack = "BridgeOne/1.1.0", f"runtimepack.BridgeOne.Runtime.win-x64/{version}"
+app, pack = "BridgeOne/1.2.0", f"runtimepack.BridgeOne.Runtime.win-x64/{version}"
 name = ".NETCoreApp,Version=v10.0/win-x64"
 target.write_text(json.dumps({
     "runtimeTarget": {"name": name, "signature": ""},

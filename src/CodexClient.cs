@@ -25,7 +25,7 @@ sealed class CodexClient : IAsyncDisposable
         Exited = Task.Run(ReadLoop);
     }
 
-    public static async Task<CodexClient> StartAsync(bool drawing = false, CancellationToken cancel = default)
+    public static async Task<CodexClient> StartAsync(bool drawing = false, string account = "", CancellationToken cancel = default)
     {
         if (!File.Exists(Paths.Codex))
             throw new BridgeException("BridgeOne ist noch nicht fertig eingerichtet. Bitte BridgeOne einmal öffnen.");
@@ -54,6 +54,12 @@ sealed class CodexClient : IAsyncDisposable
         if (!info.Environment.ContainsKey("CODEX_HOME")
             && Environment.GetEnvironmentVariable("CODEX_HOME", EnvironmentVariableTarget.User) is { Length: > 0 } home)
             info.Environment["CODEX_HOME"] = home;
+        // Ein weiteres Konto hat seinen eigenen Codex-Ordner. Dort speichert Codex Anmeldung und Gespräche getrennt vom Hauptkonto.
+        if (Accounts.Home(account) is { } own)
+        {
+            Directory.CreateDirectory(own);
+            info.Environment["CODEX_HOME"] = own;
+        }
 
         var started = Process.Start(info) ?? throw new BridgeException("Codex konnte nicht gestartet werden.");
         ChildGuard.Attach(started);
@@ -62,7 +68,7 @@ sealed class CodexClient : IAsyncDisposable
         {
             await client.Request("initialize", new JsonObject
             {
-                ["clientInfo"] = new JsonObject { ["name"] = "BridgeOne", ["title"] = "BridgeOne", ["version"] = "1.1.0" },
+                ["clientInfo"] = new JsonObject { ["name"] = "BridgeOne", ["title"] = "BridgeOne", ["version"] = "1.2.0" },
                 ["capabilities"] = new JsonObject { ["experimentalApi"] = true }, // nötig für excludeTurns und thread/turns/list
             }, 45, cancel);
             await client.Send(new JsonObject { ["method"] = "initialized" });
@@ -144,9 +150,25 @@ class CodexError(string message) : Exception(message);
 
 record Account(string Email, string Plan);
 
+/// <summary>Ein Zeitfenster des Abo-Kontingents, z. B. 5 Stunden oder eine Woche.</summary>
+record UsageWindow(int Minutes, double Used, DateTimeOffset? Reset);
+
 static class ChatGpt
 {
-    public const string NotLoggedIn = "BridgeOne ist nicht mit ChatGPT angemeldet. Öffne BridgeOne und melde dich an.";
+    public static string NotLoggedIn(string account) =>
+        $"Das ChatGPT-Konto „{Accounts.Load().Find(account)?.Name}“ ist nicht angemeldet. Der Nutzer muss BridgeOne öffnen und sich dort anmelden.";
+
+    /// <summary>Steht in jeder Meldung über ein leeres Kontingent. Claude soll es nicht über das Konto eines anderen Projekts umgehen.</summary>
+    public const string WithoutChatGpt = " Mach bis dahin ohne ChatGPT weiter und nimm dafür kein anderes Projekt.";
+
+    /// <summary>Wie viel vom Abo-Kontingent verbraucht ist. Nur zur Anzeige.</summary>
+    public static async Task<List<UsageWindow>> ReadUsage(CodexClient codex, CancellationToken cancel = default)
+    {
+        var limits = (await codex.Request("account/rateLimits/read", null, 30, cancel))?["rateLimits"];
+        return new[] { limits?["primary"], limits?["secondary"] }.OfType<JsonObject>().Where(w => w["usedPercent"] is not null)
+            .Select(w => new UsageWindow((int?)w["windowDurationMins"] ?? 0, Math.Clamp((double)w["usedPercent"]!, 0, 100),
+                (long?)w["resetsAt"] is { } at ? DateTimeOffset.FromUnixTimeSeconds(at).ToLocalTime() : null)).ToList();
+    }
 
     /// <summary>null = nicht angemeldet. Anmeldungen ohne ChatGPT-Abo (API-Key usw.) lösen einen Fehler aus.</summary>
     public static async Task<Account?> ReadAccount(CodexClient codex, CancellationToken cancel = default)
@@ -185,7 +207,7 @@ static class ChatGpt
         {
             var reset = full.Select(w => (long?)w["resetsAt"]).Max();
             var when = reset is { } r ? $" Wieder frei ab {DateTimeOffset.FromUnixTimeSeconds(r).ToLocalTime():dd.MM. HH:mm} Uhr." : "";
-            throw new BridgeException("Das Kontingent deines ChatGPT-Abos ist aufgebraucht. BridgeOne nutzt kein gekauftes Guthaben, deshalb wurde kein Bild erstellt." + when);
+            throw new BridgeException("Das Kontingent deines ChatGPT-Abos ist aufgebraucht. BridgeOne nutzt kein gekauftes Guthaben, deshalb wurde nichts an ChatGPT geschickt." + when + WithoutChatGpt);
         }
         if (allowed is null && windows.Count == 0 && credits)
             throw new BridgeException("BridgeOne konnte nicht sicher erkennen, ob das Bild im Abo enthalten ist. Um Extrakosten zu vermeiden, wurde keins erstellt.");

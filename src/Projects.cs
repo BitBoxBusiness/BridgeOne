@@ -8,7 +8,8 @@ namespace BridgeOne;
 /// <summary>Merkt sich, welches Codex-Gespräch zu welchem Projekt gehört. Bei leisem Zweifel gilt ein Name als neues Projekt.</summary>
 static class Projects
 {
-    record Entry(string Name, string Id);
+    /// <summary>Id: Gespräch im Konto Account, "" = noch keins. Kept: Gespräche in anderen Konten, falls der Nutzer zurückwechselt.</summary>
+    record Entry(string Name, string Id, string Account = "", Dictionary<string, string>? Kept = null);
     static string FilePath => Path.Combine(Paths.Data, "projects.json");
 
     /// <summary>Nur Groß- und Kleinschreibung und Leerzeichen sind egal. Alles andere unterscheidet Projekte.</summary>
@@ -20,8 +21,44 @@ static class Projects
         return name.StartsWith("BridgeOne:", StringComparison.OrdinalIgnoreCase) ? name[10..].Trim() : name;
     }
 
-    public static string? Find(string project) => Locked(all => all.GetValueOrDefault(Key(project))?.Id);
-    public static void Set(string project, string id) => Locked(all => all[Key(project)] = new Entry(Clean(project), id), save: true);
+    /// <summary>Konto und Gespräch eines Projekts. null: noch unbekannt.</summary>
+    public static (string Account, string? Id)? Find(string project) =>
+        Locked<(string, string?)?>(all => all.GetValueOrDefault(Key(project)) is { } e ? (e.Account, e.Id is { Length: > 0 } id ? id : null) : null);
+
+    public static void Set(string project, string id, string account) => Locked(all =>
+    {
+        var known = all.GetValueOrDefault(Key(project));
+        // Hat der Nutzer das Konto während des Auftrags gewechselt, gilt seine Wahl.
+        return all[Key(project)] = known is null || known.Account == account ? new Entry(Clean(project), id, account, known?.Kept)
+            : known with { Kept = new(known.Kept ?? []) { [account] = id } };
+    }, save: true);
+
+    public static List<(string Name, string Account)> All() => Locked(all => all.Values.Select(e => (e.Name, e.Account)).OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList());
+
+    static Entry Move(Entry e, string account)
+    {
+        if (e.Account == account) return e;
+        var kept = new Dictionary<string, string>(e.Kept ?? []);
+        if (e.Id.Length > 0) kept[e.Account] = e.Id;
+        kept.Remove(account, out var id);
+        return e with { Account = account, Id = id ?? "", Kept = kept };
+    }
+
+    /// <summary>Das Projekt nutzt ab jetzt dieses Konto. Ein Gespräch gehört immer zu genau einem Konto und wandert nicht mit.</summary>
+    public static void SetAccount(string project, string account) => Locked(all => all[Key(project)] = Move(all[Key(project)], account), save: true);
+
+    /// <summary>Ein Konto wird entfernt: Seine Projekte wechseln zu einem anderen.</summary>
+    public static void Drop(string account, string to) => Locked(all =>
+    {
+        foreach (var (key, e) in all.ToList())
+        {
+            var moved = e.Account == account ? Move(e, to) : e;
+            moved.Kept?.Remove(account);
+            all[key] = moved;
+        }
+        return 0;
+    }, save: true);
+
     public static List<string> Others(string project) => Locked(all => all.Where(e => e.Key != Key(project)).Select(e => e.Value.Name).TakeLast(15).ToList());
 
     static T Locked<T>(Func<Dictionary<string, Entry>, T> work, bool save = false)
