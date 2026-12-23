@@ -12,12 +12,17 @@ namespace BridgeOne;
 
 /// <summary>
 /// Farben und Bausteine der Oberfläche nach Apples Gestaltungsregeln: ruhiger Grund, gruppierte Listen, eine Hauptaktion pro Seite.
-/// Folgt dem hellen oder dunklen Windows-Design und dem Kontrastmodus.
+/// Bedienelemente und Gruppen sind Glas nach dem Vorbild von Liquid Glass: durchscheinend, mit Lichtkante, vor weichem Farblicht.
+/// Folgt dem hellen oder dunklen Windows-Design. Ohne Transparenzeffekte und im Kontrastmodus sind alle Flächen deckend.
 /// </summary>
 static class Ui
 {
     public static readonly bool Dark = Registry.GetValue(
         @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is 0;
+
+    /// <summary>Glas nur, wenn der Nutzer in Windows Transparenzeffekte zulässt und Windows den weichgezeichneten Hintergrund kann.</summary>
+    public static readonly bool Glass = !SystemParameters.HighContrast && Environment.OSVersion.Version.Build >= 22621 && Registry.GetValue(
+        @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is not 0;
 
     static SolidColorBrush B(string light, string dark, string? strongLight = null, string? strongDark = null)
     {
@@ -28,11 +33,49 @@ static class Ui
     }
 
     // Farbe tragen nur die Hauptaktion (Blau), eingeschaltete Schalter (Grün) und die beiden Seiten der Brücke.
-    public static readonly SolidColorBrush Back = B("#F5F5F7", "#1C1C1E", "#FFFFFF", "#000000"), Card = B("#FFFFFF", "#2C2C2E", "#FFFFFF", "#000000"),
-        Line = B("#E3E3E6", "#3E3E41", "#000000", "#FFFFFF"), Ink = B("#1D1D1F", "#F5F5F7", "#000000", "#FFFFFF"), Soft = B("#64646A", "#A8A8AF", "#000000", "#FFFFFF"),
-        Accent = B("#0066CC", "#0A6FDB"), Tint = B("#0066CC", "#5AB0FF"), Fill = B("#E8E8ED", "#3A3A3D"), Track = B("#D2D2D7", "#48484C", "#6E6E73", "#A1A1A6"),
+    public static readonly SolidColorBrush Back = B("#F5F5F7", "#1C1C1E", "#FFFFFF", "#000000"), Line = Glass ? B("#1F000000", "#2BFFFFFF") : B("#E3E3E6", "#3E3E41", "#000000", "#FFFFFF"), Ink = B("#1D1D1F", "#F5F5F7", "#000000", "#FFFFFF"), Soft = Glass ? B("#515157", "#C3C3CA") : B("#64646A", "#A8A8AF", "#000000", "#FFFFFF"),
+        Accent = B("#0066CC", "#0A6FDB"), Tint = Glass ? B("#0058B0", "#8CC8FF") : B("#0066CC", "#5AB0FF"), Fill = Glass ? B("#17000000", "#24FFFFFF") : B("#E8E8ED", "#3A3A3D"),
+        Track = Glass ? B("#2B000000", "#3DFFFFFF") : B("#D2D2D7", "#48484C", "#6E6E73", "#A1A1A6"),
         Off = B("#8E8E93", "#6E6E73"), On = B("#248A3D", "#2FA84F"), Warn = B("#B25000", "#FFB340"), Bad = B("#C9191E", "#FF8A82"),
         Claude = B("#D9704C", "#D9704C"), Gpt = B("#10926F", "#17A17C");
+
+    static Brush Fade(params (string Color, double At)[] stops)
+    {
+        var g = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(.35, 1) };
+        foreach (var (color, at) in stops) g.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(color), at));
+        g.Freeze();
+        return g;
+    }
+
+    /// <summary>Glasfläche: oben fällt mehr Licht hinein als unten.</summary>
+    static readonly Brush Card = !Glass ? B("#FFFFFF", "#2C2C2E", "#FFFFFF", "#000000")
+        : Dark ? Fade(("#30FFFFFF", 0), ("#1AFFFFFF", .5), ("#14FFFFFF", 1)) : Fade(("#D9FFFFFF", 0), ("#A6FFFFFF", .5), ("#99FFFFFF", 1));
+
+    /// <summary>Lichtkante: hell, wo das Licht auftrifft, und noch einmal schwächer gegenüber.</summary>
+    public static readonly Brush Rim = !Glass ? Line : Dark ? Fade(("#8CFFFFFF", 0), ("#24FFFFFF", .3), ("#14FFFFFF", .7), ("#4DFFFFFF", 1))
+        : Fade(("#FFFFFFFF", 0), ("#8CFFFFFF", .35), ("#1F000000", .8), ("#40FFFFFF", 1));
+
+    static readonly Thickness Edge = new(Glass || SystemParameters.HighContrast ? 1 : 0);
+
+    /// <summary>Der Grund hinter dem Glas: der weichgezeichnete Desktop, beruhigt und mit dem Licht beider Brückenseiten.</summary>
+    public static UIElement Backdrop()
+    {
+        if (!Glass) return new Border { Background = Back };
+        static Ellipse Glow(Color c, double size, HorizontalAlignment x, VerticalAlignment y, Thickness at, double strength) => new()
+        {
+            Width = size, Height = size, HorizontalAlignment = x, VerticalAlignment = y, Margin = at, Opacity = strength, IsHitTestVisible = false,
+            Fill = new RadialGradientBrush(c, Color.FromArgb(0, c.R, c.G, c.B)),
+        };
+        var strength = Dark ? .5 : .42;
+        // Oben läuft der Grund weich aus, damit unter der Titelleiste keine Kante steht.
+        var soft = new LinearGradientBrush { MappingMode = BrushMappingMode.Absolute, StartPoint = new Point(0, 0), EndPoint = new Point(0, 44),
+            GradientStops = { new GradientStop(Colors.Transparent, 0), new GradientStop(Colors.Black, 1) } };
+        return new Grid { ClipToBounds = true, OpacityMask = soft, Children = {
+            new Border { Background = Back, Opacity = Dark ? .74 : .6 },
+            Glow(Claude.Color, 440, HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(-170, -120, 0, 0), strength),
+            Glow(Gpt.Color, 460, HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0, -90, -180, 0), strength),
+            Glow(Accent.Color, 520, HorizontalAlignment.Center, VerticalAlignment.Bottom, new Thickness(0, 0, 0, -260), strength * .8) } };
+    }
 
     static readonly FontFamily Display = new("Segoe UI Variable Display, Segoe UI"), Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
@@ -56,7 +99,8 @@ static class Ui
     {
         var border = new FrameworkElementFactory(typeof(Border), "box");
         border.SetValue(Border.CornerRadiusProperty, radius);
-        foreach (var (target, source) in new[] { (Border.BackgroundProperty, Control.BackgroundProperty), (Border.PaddingProperty, Control.PaddingProperty) })
+        foreach (var (target, source) in new[] { (Border.BackgroundProperty, Control.BackgroundProperty), (Border.PaddingProperty, Control.PaddingProperty),
+                     (Border.BorderBrushProperty, Control.BorderBrushProperty), (Border.BorderThicknessProperty, Control.BorderThicknessProperty) })
             border.SetValue(target, new TemplateBindingExtension(source));
         var content = new FrameworkElementFactory(typeof(ContentPresenter));
         content.SetValue(FrameworkElement.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
@@ -104,7 +148,8 @@ static class Ui
     /// <summary>Kapsel über die ganze Breite. Blau ist nur die eine Hauptaktion der Seite.</summary>
     public static Button Button(string text, Action click, bool primary = true)
     {
-        var b = Plain(text, click, text, 22, new Thickness(20, 8, 20, 9), primary ? Accent : Fill);
+        var b = Plain(text, click, text, 22, new Thickness(20, 8, 20, 9), primary ? Accent : Glass ? Card : Fill);
+        b.BorderBrush = Rim; b.BorderThickness = Edge;
         b.HorizontalContentAlignment = HorizontalAlignment.Center;
         b.FontSize = 15; b.FontWeight = FontWeights.SemiBold; b.MinHeight = 44; b.Margin = new Thickness(0, 10, 0, 0);
         b.Foreground = primary ? Brushes.White : Ink;
@@ -117,8 +162,9 @@ static class Ui
     {
         var arrow = Icon("\uE76B", 12, Tint);
         arrow.Margin = new Thickness(0, 1, 6, 0);
-        var b = Plain(new StackPanel { Orientation = Orientation.Horizontal, Children = { arrow, Text(to, 14.5, Tint) } }, click, "Zurück zu " + to, 8, new Thickness(8, 5, 10, 6), Brushes.Transparent, Fill);
-        b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-8, 0, 0, 10);
+        var b = Plain(new StackPanel { Orientation = Orientation.Horizontal, Children = { arrow, Text(to, 14.5, Tint) } }, click, "Zurück zu " + to, 17, new Thickness(12, 6, 15, 7), Glass ? Card : Fill);
+        b.BorderBrush = Rim; b.BorderThickness = Edge;
+        b.HorizontalAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(-4, 0, 0, 12);
         return b;
     }
 
@@ -132,12 +178,13 @@ static class Ui
                 { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
         var track = new Border
         {
-            Width = 60, Height = 36, CornerRadius = new CornerRadius(18), Background = on ? On : Off, Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-            Child = new Ellipse { Width = 30, Height = 30, Fill = Brushes.White, Margin = new Thickness(3), HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = slide },
+            Width = 68, Height = 36, CornerRadius = new CornerRadius(18), Background = on ? On : Off, Margin = new Thickness(16, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+            Child = new Border { Width = 38, Height = 30, CornerRadius = new CornerRadius(15), Background = Brushes.White, Margin = new Thickness(3), HorizontalAlignment = HorizontalAlignment.Left, RenderTransform = slide },
         };
         DockPanel.SetDock(track, Dock.Right);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { Text(title, 21, bold: true), Text(detail, 13, Soft, top: 2) } };
-        var b = Plain(new DockPanel { Children = { track, words } }, click, on ? "BridgeOne ist an. Ausschalten" : "BridgeOne ist aus. Einschalten", 14, new Thickness(16, 14, 16, 15), Card);
+        var b = Plain(new DockPanel { Children = { track, words } }, click, on ? "BridgeOne ist an. Ausschalten" : "BridgeOne ist aus. Einschalten", 20, new Thickness(18, 15, 18, 16), Card);
+        b.BorderBrush = Rim; b.BorderThickness = Edge;
         b.Margin = new Thickness(0, 4, 0, 0);
         return b;
     }
@@ -167,7 +214,7 @@ static class Ui
         var label = Text(text, 14.5);
         label.VerticalAlignment = VerticalAlignment.Center; label.TextTrimming = TextTrimming.CharacterEllipsis; label.TextWrapping = TextWrapping.NoWrap;
         row.Children.Add(below is null ? label : new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { label, below } });
-        var b = Plain(row, click, text + (value is null ? "" : ", " + value) + (check == true ? ", ausgewählt" : ""), 10, new Thickness(12, 10, 12, 11), Brushes.Transparent, Fill);
+        var b = Plain(row, click, text + (value is null ? "" : ", " + value) + (check == true ? ", ausgewählt" : ""), 15, new Thickness(12, 10, 12, 11), Brushes.Transparent, Fill);
         b.MinHeight = 46;
         return b;
     }
@@ -203,16 +250,17 @@ static class Ui
         row.SetValue(System.Windows.Controls.Panel.BackgroundProperty, Brushes.Transparent);
         var track = new FrameworkElementFactory(typeof(Border), "track");
         track.SetValue(DockPanel.DockProperty, Dock.Right);
-        track.SetValue(FrameworkElement.WidthProperty, 46.0);
+        track.SetValue(FrameworkElement.WidthProperty, 52.0);
         track.SetValue(FrameworkElement.HeightProperty, 28.0);
         track.SetValue(FrameworkElement.MarginProperty, new Thickness(14, 0, 0, 0));
         track.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         track.SetValue(Border.CornerRadiusProperty, new CornerRadius(14));
         track.SetValue(Border.BackgroundProperty, Off);
-        var knob = new FrameworkElementFactory(typeof(Ellipse), "knob");
-        knob.SetValue(FrameworkElement.WidthProperty, 23.0);
+        var knob = new FrameworkElementFactory(typeof(Border), "knob");
+        knob.SetValue(Border.CornerRadiusProperty, new CornerRadius(11.5));
+        knob.SetValue(FrameworkElement.WidthProperty, 30.0);
         knob.SetValue(FrameworkElement.HeightProperty, 23.0);
-        knob.SetValue(Shape.FillProperty, Brushes.White);
+        knob.SetValue(Border.BackgroundProperty, Brushes.White);
         knob.SetValue(FrameworkElement.MarginProperty, new Thickness(2.5));
         knob.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Left);
         track.AppendChild(knob);
@@ -292,13 +340,13 @@ static class Ui
             list.Children.Add(row);
         }
         var panel = Panel(list, top);
-        panel.Padding = new Thickness(4);
+        panel.Padding = new Thickness(5);
         return panel;
     }
 
     public static Border Panel(UIElement child, double top = 12) => new()
     {
-        Background = Card, CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 14, 16, 14), Margin = new Thickness(0, top, 0, 0), Child = child,
-        BorderBrush = Line, BorderThickness = new Thickness(SystemParameters.HighContrast ? 1 : 0),
+        Background = Card, CornerRadius = new CornerRadius(20), Padding = new Thickness(16, 14, 16, 14), Margin = new Thickness(0, top, 0, 0), Child = child,
+        BorderBrush = Rim, BorderThickness = Edge,
     };
 }

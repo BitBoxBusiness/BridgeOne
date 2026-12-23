@@ -29,10 +29,10 @@ sealed class MainWindow : Window
     {
         Title = "BridgeOne";
         Width = 440; MinHeight = 440; MaxHeight = SystemParameters.WorkArea.Height; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.CanMinimize; WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Background = Ui.Back; UseLayoutRounding = true;
+        Background = Ui.Glass ? System.Windows.Media.Brushes.Transparent : Ui.Back; UseLayoutRounding = true;
         FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI");
         Icon = BitmapFrame.Create(new Uri("pack://application:,,,/bridgeone.ico"));
-        Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { bridge, page } }, Focusable = false };
+        Content = new Grid { Children = { Ui.Backdrop(), new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = new StackPanel { Children = { bridge, page } }, Focusable = false } } };
         var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         var connected = ClaudeApp.IsConnected;
         var changed = 0;
@@ -57,7 +57,13 @@ sealed class MainWindow : Window
             var dark = Ui.Dark ? 1 : 0;
             var color = Ui.Back.Color.R | Ui.Back.Color.G << 8 | Ui.Back.Color.B << 16;
             _ = DwmSetWindowAttribute(handle, 20, ref dark, 4);
-            _ = DwmSetWindowAttribute(handle, 35, ref color, 4);
+            if (!Ui.Glass) { _ = DwmSetWindowAttribute(handle, 35, ref color, 4); return; }
+            // Windows zeichnet den Desktop hinter dem Fenster weich (Acryl), auch unter der Titelleiste.
+            System.Windows.Interop.HwndSource.FromHwnd(handle)!.CompositionTarget!.BackgroundColor = System.Windows.Media.Colors.Transparent;
+            var all = new Margins { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            var acrylic = 3;
+            _ = DwmExtendFrameIntoClientArea(handle, ref all);
+            _ = DwmSetWindowAttribute(handle, 38, ref acrylic, 4);
         };
         Loaded += (_, _) =>
         {
@@ -339,8 +345,8 @@ sealed class MainWindow : Window
         return info;
     }
 
-    UIElement AccountRow(Login login) => Ui.Row("\uE77B", login.Name, () => ShowAccount(login.Id),
-        accounts.Items.Count > 1 && login.Id == accounts.Default ? "Standard" : null, AccountInfo(login, false));
+    UIElement AccountRow(Login login) => Ui.Row("\uE77B", login.Name + (accounts.Items.Count > 1 && login.Id == accounts.Default ? " · Standard" : ""),
+        () => ShowAccount(login.Id), below: AccountInfo(login, false));
 
     void ShowAccount(string id)
     {
@@ -524,6 +530,8 @@ sealed class MainWindow : Window
         SetForegroundWindow(window);
     }
 
+    [StructLayout(LayoutKind.Sequential)] struct Margins { public int Left, Right, Top, Bottom; }
+    [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(nint window, ref Margins margins);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern nint FindWindow(string? cls, string title);
     [DllImport("user32.dll")] static extern bool ShowWindow(nint window, int command);

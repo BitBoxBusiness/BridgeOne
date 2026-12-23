@@ -58,7 +58,10 @@ sealed class BridgeView : Border
     {
         var icon = Ui.Icon(glyph, 30, on ? Brushes.White : Ui.Soft);
         icon.HorizontalAlignment = HorizontalAlignment.Center;
-        Add(new Border { Width = Tile, Height = Tile, CornerRadius = new CornerRadius(17), Background = on ? color : Ui.Fill, Child = icon }, x - Tile / 2, Top);
+        Add(new Border { Width = Tile, Height = Tile, CornerRadius = new CornerRadius(19), Background = on ? color : Ui.Fill, Opacity = on && Ui.Glass ? .88 : 1 }, x - Tile / 2, Top);
+        // Lichtkante und ein Schimmer von oben, wie bei gewölbtem Glas
+        var shine = new LinearGradientBrush(Color.FromArgb(0x59, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), 90);
+        Add(new Border { Width = Tile, Height = Tile, CornerRadius = new CornerRadius(19), BorderBrush = Ui.Rim, BorderThickness = new Thickness(Ui.Glass ? 1.2 : 0), Background = Ui.Glass ? shine : null, Child = icon }, x - Tile / 2, Top);
         void Label(string text, double size, Brush brush, bool bold, double y)
         {
             var label = Ui.Text(text, size, brush, bold);

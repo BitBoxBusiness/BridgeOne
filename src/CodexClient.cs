@@ -68,7 +68,7 @@ sealed class CodexClient : IAsyncDisposable
         {
             await client.Request("initialize", new JsonObject
             {
-                ["clientInfo"] = new JsonObject { ["name"] = "BridgeOne", ["title"] = "BridgeOne", ["version"] = "1.2.0" },
+                ["clientInfo"] = new JsonObject { ["name"] = "BridgeOne", ["title"] = "BridgeOne", ["version"] = "1.3.0" },
                 ["capabilities"] = new JsonObject { ["experimentalApi"] = true }, // nötig für excludeTurns und thread/turns/list
             }, 45, cancel);
             await client.Send(new JsonObject { ["method"] = "initialized" });
